@@ -1,0 +1,131 @@
+# Checks the design {{red_what}}on every pull request and every push to {{branch}}. If anything is
+# behind, an agent reviews it, and one pull request holds {{red_all}}, for a person to approve.
+#
+# As in RED, the agent's key and the right to write never meet in one job: `review` has the key and
+# can only read, and `propose` can write, and sees nothing but a patch to the files a review may change.
+name: MakeAnything
+on:
+  push:
+    branches: [{{branch}}]
+  pull_request:
+  workflow_dispatch:
+env:
+  MK: {{mk}}
+  RED: {{red}}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      MAKEANYTHING_ROOT_KEY: ${{ vars.MAKEANYTHING_ROOT_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: '{{submodules}}'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the design
+        run: $MK check --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+{{red_check_step}}
+  review:
+    needs: check
+    # Not on reviews themselves, or they would be followed by more of them.
+    if: >-
+      always() && !startsWith(github.head_ref || github.ref_name, 'make/review/') &&
+      !startsWith(github.head_ref || github.ref_name, 'red/notes/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: makeanything-${{ github.head_ref || github.ref_name }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.pack.outputs.changed }}
+    steps:
+      # Pull requests from forks never see secrets, so they end here too: "not judged".
+      - id: key
+        env:
+          FOUND: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          echo "found=$FOUND" >> "$GITHUB_OUTPUT"
+          if [ "$FOUND" != true ]; then
+            echo "::warning::No agent key here, so this change has not been judged against the design."
+          fi
+      - if: steps.key.outputs.found == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          submodules: '{{submodules}}'
+          persist-credentials: false
+      - if: steps.key.outputs.found == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: steps.key.outputs.found == 'true'
+        run: npm install --global "@anthropic-ai/claude-code@2.1.358"
+      - id: work
+        if: steps.key.outputs.found == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ON_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          # An empty key would be tried before the other one.
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || unset CLAUDE_CODE_OAUTH_TOKEN
+          [ -n "$ANTHROPIC_API_KEY" ] || unset ANTHROPIC_API_KEY
+          mkdir -p "$RUNNER_TEMP/review"
+          : > "$RUNNER_TEMP/review/report.md"
+{{red_review_step}}
+          status=0
+          $MK review --base "$BASE" --branch "$ON_BRANCH" --run "$RUN" --report "$RUNNER_TEMP/review/design.md" || status=$?
+          cat "$RUNNER_TEMP/review/design.md" >> "$RUNNER_TEMP/review/report.md"
+          cat "$RUNNER_TEMP/review/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - id: pack
+        if: steps.key.outputs.found == 'true'
+        run: |
+          if $MK ci pack "$RUNNER_TEMP/review/review.patch"; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.pack.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+          retention-days: 7
+      # Flags and failed judgements fail the pull request, once the patch is safely uploaded.
+      - if: steps.key.outputs.found == 'true' && steps.work.outputs.status != '0'
+        run: |
+          echo "::error::Design promises are at risk or weren't judged. The report says which."
+          exit 1
+
+  propose:
+    needs: review
+    if: always() && needs.review.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ONTO: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+      - run: $MK ci propose "$RUNNER_TEMP/review/review.patch" --onto "$ONTO" --body "$RUNNER_TEMP/review/report.md"

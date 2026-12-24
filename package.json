@@ -1,0 +1,13 @@
+{
+  "name": "makeanything",
+  "version": "0.1.0",
+  "description": "A game design tool for humans and agents, over plain files in the game's repo",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "bin": { "mk": "cli/mk.js" },
+  "scripts": { "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "yaml": "^2.9.1" },
+  "optionalDependencies": { "@anthropic-ai/sdk": "^1.25.0" }
+}

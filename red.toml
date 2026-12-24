@@ -1,0 +1,5 @@
+name = "makeanything"
+title = "MakeAnything, a game design tool for humans and agents"
+
+[tutor]
+overview = ["README.md", "SPEC.md"]

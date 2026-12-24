@@ -1,0 +1,100 @@
+# MakeAnything
+
+A design tool for games where agents do most of the programming and humans own fun and art. It's
+engine-agnostic and art-style-agnostic, and reused across projects. [SPEC.md](SPEC.md) is the full design.
+
+**Everything is plain files in your game's repo.** Agents read the design with no tool, and a person works
+on the same files in a visual editor that updates live.
+
+## Use
+
+```sh
+npm install                        # in this folder; needs Node 22
+alias mk="node /path/to/MakeAnything/cli/mk.js"
+
+cd your-game
+mk init --name "My Game"           # design/, agent guidance, stop and pre-commit hooks
+mk init --ci --mk "<how CI runs mk>" --replace-red-workflow   # the workflow; see below
+mk serve                           # the editor, at http://localhost:4870
+```
+
+In the editor, click **No key yet** at the bottom left to create your signing key. Then define kinds and
+sections under **Schema**, and bring assets in under **Import**. To import existing game data, write an adapter
+(`design/adapters/`, with `read()` and `list()`; [examples/dngn/gm.mjs](examples/dngn/gm.mjs) is a real one) and run `mk adopt KIND`.
+
+## The agent window
+
+Press **Ctrl+J** or click **Ask agent**. The window floats over everything, can be dragged and resized, and stays
+with you between pages. It's told what's on screen, what you've selected, what you're typing, and what has
+changed since it last spoke. **What it sees** shows exactly that, with a switch to turn it off. It can edit the design
+and you'll see the edits appear, but it can't sign, so bound text and human-only sections stay yours.
+
+It runs whichever agent `design/project.yaml` names, and `claude-code` is the default:
+
+```yaml
+agent:
+  runner: claude-code   # or command, for any other agent CLI
+  model: claude-opus-5-5
+  # command: my-agent --flag    # for the command runner: gets the prompt on stdin, prints its answer
+```
+
+`codex`, `gemini` and `anthropic` can also be named, but through those it can only answer, not edit.
+
+**Shell access** is a switch at the top of the window, on by default, and applies from the next message. Turning it off
+also stops a run in progress. On, the agent can run any command on your machine with no prompts, as you. Off, it can
+read and edit files but not run anything. That's not a sandbox: it can still edit code that you run later. With the
+`command` runner, MakeAnything can't enforce this, so the window says so and offers no switch.
+
+## Code that needs a signature
+
+Adapters, handlers, `agent.command` and `sync_command` run with your permissions, and a handler runs in the tab that can
+sign. An agent could write any of them, so they don't run until a person has read and signed that exact content, in the
+Mailbox or with `mk trust --as YOUR_ID`. If one changes, it needs signing again.
+
+## What's where
+
+| | |
+|---|---|
+| `core/` | the format, checks, signatures, assets, judge, agent chat, CI, CLI |
+| `core/handlers/` | built-in asset handlers, each with a human side and an agent side |
+| `server/` | the local server, which the editor talks to |
+| `ui/` | the editor, as plain browser modules with no build step. `graph.js` and `agent.js` stay on the page across views |
+| `prompts/` | what the judge is asked, and the guide agents read |
+| `templates/workflow.yml` | the CI workflow |
+| `examples/dngn/` | DNGN's adapter and importers, and a script that builds the trial |
+
+## Extending it
+
+In order of cost: change the **schema** in the editor; add a **handler** to `design/handlers/` or an **adapter**
+to `design/adapters/`; then **fork**, which is a normal thing to do. Projects pin a version, and `format` in
+`project.yaml` is there for migrations.
+
+A handler is one file:
+
+```js
+export default {
+  id: 'my-type',
+  match: (asset, context) => asset.path.endsWith('.glb'),   // run on the server
+  render(asset, element, context) {},                       // run in the browser
+  describe(asset, context) { return { text: 'What an agent needs to know' }; },
+  validate(asset, slot, context) { return []; },            // problems, for mk check
+};
+```
+
+## Setting up CI
+
+`mk init --ci` writes `.github/workflows/makeanything.yml`. In a project with RED it also runs RED's review, so
+that one pull request holds both, and it replaces RED's own workflow.
+
+1. Set `MK` in the workflow to where MakeAnything is published, at a commit.
+2. Add `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as a secret. Without one, changes are reported as not judged.
+3. Set the variable `MAKEANYTHING_ROOT_KEY` to the first owner's public key.
+4. Allow Actions to create pull requests, under *Settings > Actions > General*.
+
+## Tests
+
+```sh
+npm test
+```
+
+MakeAnything's own code has RED notes: `node path/to/red/cli/red.js check --root .`

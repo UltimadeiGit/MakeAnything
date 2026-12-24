@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MakeAnything</title>
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%23e5ae55'/><path d='M3.5 11.5v-7l4.5 4.5 4.5-4.5v7' fill='none' stroke='%231b1508' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'/></svg>">
+</head>
+<body>
+<div id="app">
+  <nav id="nav" aria-label="Main"></nav>
+  <main id="main">
+    <section id="graph-pane" aria-label="Concept graph" hidden></section>
+    <div id="divider" role="separator" aria-orientation="vertical" aria-label="Resize the graph" tabindex="0" hidden></div>
+    <div id="view"></div>
+  </main>
+</div>
+<div id="drawer" hidden></div>
+<div id="modal" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
