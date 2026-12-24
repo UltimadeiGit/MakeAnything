@@ -3,7 +3,7 @@
 import { pathToFileURL } from 'node:url';
 import { boundIn, entryHash, fieldsOf, hashText, logEntries, syncHash, fromYaml, FORMATS, WRITERS } from './format.js';
 import { proposalHash, contractHash } from './project.js';
-import { rosterProblems, sealIsValid, signerValidAt } from './sign.js';
+import { rosterProblems, sameKey, sealIsValid, signerValidAt } from './sign.js';
 import { slotProblems } from './assets.js';
 import { handlerContext, handlerFor, loadHandlers } from './handlers.js';
 import { targetProblem } from './red.js';
@@ -288,7 +288,7 @@ function appendOnly(p, base, error) {
       continue;
     }
     const now = fromYaml(p.store.read(file)) || {};
-    if (old.added_by === old.id && now.public_key?.trim() !== old.public_key?.trim()) error('roster', file, 'the first owner\'s key was replaced');
+    if (old.added_by === old.id && !sameKey(now.public_key, old.public_key)) error('roster', file, 'the first owner\'s key was replaced');
   }
 }
 

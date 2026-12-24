@@ -2,7 +2,7 @@
 // browser tab that can sign, a run command on this machine. An agent can write any of those as plain
 // files, so none of them is loaded or run until a person has signed that exact content.
 import { sha } from './format.js';
-import { rosterProblems, sealIsValid, signerValidAt } from './sign.js';
+import { rosterProblems, sameKey, sealIsValid, signerValidAt } from './sign.js';
 import { fromYaml } from './format.js';
 import { isRepo, listAt, refExists, showFile } from './git.js';
 
@@ -22,15 +22,15 @@ export function execSettings(p) {
 function committedRoot(p) {
   if (!isRepo(p.root) || !refExists(p.root, 'HEAD')) return null;
   const people = listAt(p.root, 'HEAD', p.p('humans')).map((f) => fromYaml(showFile(p.root, 'HEAD', f) || '') || {});
-  return people.find((h) => h.added_by === h.id)?.public_key?.trim() || (people.length ? 'someone' : null);
+  return people.find((h) => h.added_by === h.id)?.public_key || (people.length ? 'someone' : null);
 }
 
 // Whether the people who can sign are who they should be: a valid roster, with the root that was committed.
 function rosterSound(p) {
   if (p.rosterSound !== undefined) return p.rosterSound;
   const root = committedRoot(p);
-  const mine = p.humans.find((h) => h.added_by === h.id)?.public_key?.trim();
-  p.rosterSound = !rosterProblems(p.humans).length && (!root || root === mine);
+  const mine = p.humans.find((h) => h.added_by === h.id)?.public_key;
+  p.rosterSound = !rosterProblems(p.humans).length && (!root || sameKey(root, mine));
   return p.rosterSound;
 }
 

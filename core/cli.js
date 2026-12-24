@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { Project } from './project.js';
-import { check, modeOf, summarise, boundValues, loadAdapters } from './check.js';
-import { newId, slug, syncHash, toYaml, fromYaml, writeDoc, writeNode, writeFields } from './format.js';
+import { check, modeOf, summarise } from './check.js';
+import { importFromAdapter } from './adopt.js';
+import { Generator, Pause } from './generate.js';
+import { AgentCantRun } from './runners.js';
+import { newId, slug, syncHash, toYaml, fromYaml, writeDoc, writeNode } from './format.js';
 import { review, reviewReport } from './review.js';
 import { pack, propose as proposeReview } from './ci.js';
 import { hasRed, redCommand } from './red.js';
@@ -372,34 +375,8 @@ async function runReview(flags) {
 }
 
 async function adopt(flags, [kindId]) {
-  const p = loadOrFail(flags);
-  const kind = p.kinds[kindId];
-  if (!kind?.adapter) throw new Error(`${kindId} needs an adapter to import from`);
-  if (modeOf(kind) === 'design-led') throw new Error(`${kindId} is design-led, so the code no longer flows into it`);
-  const adapter = (await loadAdapters(p))[kind.adapter];
-  if (!adapter) throw new Error(`the adapter ${kind.adapter} isn't there, or hasn't been signed. Run \`mk trust --as YOUR_ID\``);
-  if (!adapter.list) throw new Error(`the adapter ${kind.adapter} has no list()`);
-  const values = await boundValues(p);
-  let made = 0;
-  for (const item of adapter.list({ store: p.store, config: p.config, kind: kindId })) {
-    if (p.node(item.id)) continue;
-    const sections = [];
-    for (const s of Object.values(p.sections)) {
-      if (!(s.required_for || []).includes(kindId)) continue;
-      if (s.format === 'fields') {
-        const held = Object.fromEntries((s.fields || []).map((f) => [f.name, values[item.id]?.[f.name]?.value ?? item.fields?.[f.name] ?? null]));
-        sections.push({ id: s.id, title: s.title, body: writeFields(held) });
-      } else sections.push({ id: s.id, title: s.title, body: item.sections?.[s.id] || '' });
-    }
-    const node = {
-      meta: { id: item.id, kind: kindId, title: item.title || item.id, status: 'live', ...(item.links ? { links: item.links } : {}), ...(item.slots ? { slots: item.slots } : {}), ...(item.code ? { code: item.code } : {}) },
-      preamble: '', sections, id: item.id, file: p.p(`nodes/${kindId}/${item.id}.md`),
-    };
-    node.meta.synced = syncHash(node, p.sections);
-    p.store.write(node.file, writeNode(node));
-    made++;
-  }
-  console.log(`${made} node(s) imported into ${kindId}`);
+  const { made } = await importFromAdapter(loadOrFail(flags), kindId);
+  console.log(`${made.length} node(s) imported into ${kindId}`);
   return 0;
 }
 
@@ -463,6 +440,45 @@ async function trust(flags) {
   return 0;
 }
 
+function askVisible(question) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer);
+    });
+  });
+}
+
+async function generate(flags, [where]) {
+  const root = path.resolve(flags.root || where || process.cwd());
+  const interactive = process.stdin.isTTY && process.stdout.isTTY;
+  const gen = new Generator(root, {
+    runner: flags.runner, command: flags.command, model: flags.model, allowRun: !!flags['allow-run'], dryRun: !!flags['dry-run'],
+    force: !!flags.force, allowDirty: !!flags['allow-dirty'], approve: !!flags.approve, as: flags.as,
+    ask: interactive ? askVisible : null, askSecret: interactive ? askHidden : null,
+  });
+  try {
+    gen.preflight();
+    // Set up after checking, so that these are in the diff too, and not counted as what was there.
+    if (!flags['dry-run'] && !new Project(root).exists) {
+      const status = init({ root, name: flags.name, assets: flags.assets, mk: flags.mk });
+      if (status) return status;
+    }
+    return await gen.run();
+  } catch (e) {
+    if (e instanceof Pause) {
+      console.log(`\n${e.message}`);
+      return 2;
+    }
+    if (e instanceof AgentCantRun) {
+      console.error(`\nThe agent couldn't run, so this stopped. Running again carries on from here.\n${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 async function ci(flags, [verb, file]) {
   const p = loadOrFail(flags);
   if (verb === 'pack') return pack(p, file) ? 0 : 1;
@@ -491,6 +507,8 @@ const HELP = `mk: MakeAnything
   show NODE [--pending]       query [--kind K] [--status S] [--missing S] [--has S] [--json]
   task add|list|done ...      propose FILE.yaml       describe PATH       guide
   adopt KIND                  import nodes from an adapter, while a kind is adopting
+  generate [PATH] [--runner R] [--command C] [--model M] [--allow-run] [--dry-run] [--approve] [--force] [--as ID]
+                              set MakeAnything up for a game: an agent plans, you approve, it writes drafts
   doc [--kind a,b] [--out F]  one readable document from nodes
   human create|add|revoke|list ...
   trust [--as ID]             read project code and commands, and sign them so that they can run
@@ -523,6 +541,7 @@ export async function main(argv) {
       return 0;
     }
     case 'adopt': return adopt(flags, rest);
+    case 'generate': return generate(flags, rest);
     case 'doc': return doc(flags);
     case 'human': return human(flags, rest);
     case 'trust': return trust(flags);

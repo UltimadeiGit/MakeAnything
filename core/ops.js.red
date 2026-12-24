@@ -2,7 +2,7 @@
 at: file
 kind: overview invariant pitfall
 concepts: signatures
-hash: 35c21d5d1028
+hash: 16d421326936
 
 Every change the UI can make, so the browser and the tests go through the same code. Anything a signature covers needs `session.key`, which only exists after someone typed a passphrase ([[server/index.js]]). `setSection` re-signs bound text when a person edits it, and fails without a key. That's the point: it's the same edit an agent could make by hand, and only the signature tells them apart.
 

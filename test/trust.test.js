@@ -267,3 +267,46 @@ test('before anyone is on the roster there is nobody to ask', () => {
   g.w('design/adapters/a.mjs', 'export default { read: () => ({}) };\n');
   assert.deepEqual(untrustedCode(g.reload()), []);
 });
+
+test('the pinned root key matches however it was pasted, and only if it is the same key', async () => {
+  const g = makeGame();
+  g.w('design/adapters/a.mjs', 'export default { read: () => ({}) };\n');
+  const [item] = untrustedCode(g.reload());
+  ops.trustCode(g.reload(), g.session, { object: item.object, hash: item.hash });
+  const pem = g.reload().human('ada').public_key;
+  const body = pem.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
+  const forms = {
+    exact: pem,
+    'Windows line endings': pem.replace(/\n/g, '\r\n'),
+    'line breaks turned to spaces': pem.replace(/\n/g, ' '),
+    'line breaks removed': pem.replace(/\n/g, ''),
+    'written as \\n': pem.replace(/\n/g, '\\n'),
+    'written as \\r\\n': pem.replace(/\n/g, '\\r\\n'),
+    'only the base64': body,
+    'surrounded by spaces': `  ${pem}  `,
+  };
+  try {
+    for (const [name, value] of Object.entries(forms)) {
+      process.env.MAKEANYTHING_ROOT_KEY = value;
+      const p = g.reload();
+      assert.deepEqual(errorsOf(await check(p)), [], name);
+      assert.equal(codeTrusted(p, 'design/adapters/a.mjs'), true, name);
+    }
+    // Cut off at its first line, it says so rather than calling the key wrong.
+    process.env.MAKEANYTHING_ROOT_KEY = '-----BEGIN PUBLIC KEY-----';
+    assert.ok(errorsOf(await check(g.reload())).some((e) => /cut off at the first line/.test(e.message)));
+    assert.equal(codeTrusted(g.reload(), 'design/adapters/a.mjs'), false);
+    // A different key, or a piece of this one, still fails.
+    process.env.MAKEANYTHING_ROOT_KEY = body.slice(0, -4);
+    assert.ok(errorsOf(await check(g.reload())).some((e) => /isn't the root key pinned/.test(e.message)));
+    const { generateKeyPairSync } = await import('node:crypto');
+    process.env.MAKEANYTHING_ROOT_KEY = generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } }).publicKey;
+    assert.ok(errorsOf(await check(g.reload())).some((e) => /isn't the root key pinned/.test(e.message)));
+    assert.equal(codeTrusted(g.reload(), 'design/adapters/a.mjs'), false);
+    // Set but empty is the same as not set.
+    process.env.MAKEANYTHING_ROOT_KEY = '   ';
+    assert.deepEqual(errorsOf(await check(g.reload())), []);
+  } finally {
+    delete process.env.MAKEANYTHING_ROOT_KEY;
+  }
+});

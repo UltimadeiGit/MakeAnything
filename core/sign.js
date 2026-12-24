@@ -77,6 +77,11 @@ export function signRosterEntry(signerSession, person) {
   return { ...entry, sig: signRecord(signerSession.key, rosterBody(entry)) };
 }
 
+// Two copies of a key are the same if the key itself is, however they were pasted. Environment variables
+// in particular rarely keep a PEM's line breaks, above all on Windows, and may hold only the base64.
+const keyBody = (key) => String(key ?? '').replace(/\\[rn]/g, ' ').replace(/-----(BEGIN|END) PUBLIC KEY-----/g, '').replace(/\s+/g, '');
+export const sameKey = (a, b) => !!keyBody(a) && keyBody(a) === keyBody(b);
+
 export function rosterProblems(humans, pinnedRoot = process.env.MAKEANYTHING_ROOT_KEY) {
   const problems = [];
   const byId = new Map(humans.map((h) => [h.id, h]));
@@ -84,7 +89,10 @@ export function rosterProblems(humans, pinnedRoot = process.env.MAKEANYTHING_ROO
   if (humans.length && roots.length !== 1) problems.push(`there must be exactly one first owner, who signed for themselves; there are ${roots.length}`);
   for (const root of roots) {
     if (root.role !== 'owner') problems.push(`${root.id} signed for themselves, but isn't an owner`);
-    if (pinnedRoot && root.public_key.trim() !== pinnedRoot.trim().replace(/\\n/g, '\n')) problems.push(`${root.id}'s key isn't the root key pinned in MAKEANYTHING_ROOT_KEY`);
+    if (pinnedRoot?.trim() && !sameKey(root.public_key, pinnedRoot)) {
+      const cut = !keyBody(pinnedRoot);
+      problems.push(cut ? `MAKEANYTHING_ROOT_KEY holds no key, only its header: it was probably cut off at the first line. Set it to the long line of base64 between the BEGIN and END lines` : `${root.id}'s key isn't the root key pinned in MAKEANYTHING_ROOT_KEY`);
+    }
   }
   for (const h of humans) {
     const by = byId.get(h.added_by);

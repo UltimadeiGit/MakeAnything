@@ -22,6 +22,34 @@ In the editor, click **No key yet** at the bottom left to create your signing ke
 sections under **Schema**, and bring assets in under **Import**. To import existing game data, write an adapter
 (`design/adapters/`, with `read()` and `list()`; [examples/dngn/gm.mjs](examples/dngn/gm.mjs) is a real one) and run `mk adopt KIND`.
 
+## Setting up a game with an agent
+
+```sh
+cd your-game              # a git repository, with everything committed
+mk generate               # with the claude CLI's login
+mk generate --dry-run     # just write the first prompt, to read it first
+```
+
+It works as you might hand the job out:
+
+1. **Plan:** an agent reads the game and proposes kinds, sections and asset slots. Nothing in the design is written yet.
+2. **Review:** you read the plan, then approve it, type what to change, or edit `.mk-gen/plan.yaml`.
+3. **Schema:** the plan is written out.
+4. **Adapters:** for things an adapter can read from code or data, an agent writes one. You read and sign it, and only then does
+   it run and import. It needs a key, so it stops to ask you to create one if you haven't.
+5. **Nodes:** an agent writes up the rest from the sources in the plan.
+6. **Links and assets:** an agent links the nodes, and files are matched to slots.
+7. **Mailbox:** its questions, and suggestions such as fields to bind, wait there for you.
+
+It commits nothing. Everything it writes is a `draft`, and checked by code, with problems sent back to the agent. Anything it
+shouldn't have touched is put back. It can't bind, sign, make anything live, or make a kind design-led, and it never changes
+nodes that were already there. A run that stops carries on when you start it again, and `--force` starts over. Progress is in
+`.mk-gen/`, which is ignored by git. To undo it all: `git checkout . && git clean -fd design .mk-gen`.
+
+Agents get no shell unless you add `--allow-run`. Without a terminal, it stops at each step that needs a person and says what to do;
+`mk generate --approve` approves a plan you've read. Runners are `claude-code`, `codex` and `gemini` (presets that haven't been
+tried), and `command`, for any other agent CLI.
+
 ## The agent window
 
 Press **Ctrl+J** or click **Ask agent**. The window floats over everything, can be dragged and resized, and stays
@@ -88,7 +116,7 @@ that one pull request holds both, and it replaces RED's own workflow.
 
 1. Set `MK` in the workflow to where MakeAnything is published, at a commit.
 2. Add `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as a secret. Without one, changes are reported as not judged.
-3. Set the variable `MAKEANYTHING_ROOT_KEY` to the first owner's public key.
+3. Set the variable `MAKEANYTHING_ROOT_KEY` to the first owner's public key. Just the long line of base64 is enough, and easiest to paste. On your own machine you don't need it: commits already protect the root key.
 4. Allow Actions to create pull requests, under *Settings > Actions > General*.
 
 ## Tests

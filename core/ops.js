@@ -513,7 +513,7 @@ export function addHuman(p, session, { id, name, role = 'member', publicKey }) {
   needKey(session);
   if (p.human(session.human)?.role !== 'owner') throw new OpError('Only an owner can add people');
   if (p.human(id)) throw new OpError(`${id} is already on the roster`);
-  const entry = signRosterEntry(session, { id, name: name || id, role, public_key: publicKey, added_by: session.human });
+  const entry = signRosterEntry(session, { id, name: name || id, role, public_key: String(publicKey).replace(/\r\n?/g, '\n'), added_by: session.human });
   p.store.write(p.p(`humans/${id}.yaml`), toYaml(entry));
   return { id };
 }

@@ -68,6 +68,41 @@ async function anthropic(prompt, { model }) {
   return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 }
 
+// The same agents, for a task that writes files. They start with no shell unless allowed one.
+const WRITERS = {
+  'claude-code': ({ model, allowRun }) => ({
+    argv: ['claude', '-p', '--output-format', 'json', '--permission-mode', allowRun ? 'bypassPermissions' : 'acceptEdits',
+      '--tools', allowRun ? 'Read,Glob,Grep,Write,Edit,Bash' : 'Read,Glob,Grep,Write,Edit',
+      ...(allowRun ? [] : ['--restricted']), '--strict-mcp-config', ...(model ? ['--model', model] : [])],
+    stdin: true,
+    parse: PRESETS['claude-code']({}).parse,
+  }),
+  codex: ({ model, allowRun }) => ({ argv: ['codex', 'exec', '--skip-git-repo-check', '--sandbox', allowRun ? 'danger-full-access' : 'workspace-write', ...(model ? ['--model', model] : []), '{prompt}'] }),
+  gemini: ({ model, allowRun }) => ({ argv: ['gemini', '--approval-mode', allowRun ? 'yolo' : 'auto_edit', ...(model ? ['--model', model] : []), '--prompt', '{prompt}'] }),
+};
+
+// An agent that can't run at all won't do better on the next task, so whoever calls this should stop.
+export class AgentCantRun extends Error {}
+
+export async function runWriter(prompt, { runner = 'claude-code', command, model, allowRun, cwd }) {
+  if (runner === 'anthropic') throw new AgentCantRun('The anthropic runner has no way to write files here. Use claude-code, codex, gemini or command');
+  const preset = runner === 'command' ? { argv: words(command || '') } : WRITERS[runner]?.({ model, allowRun });
+  if (!preset) throw new AgentCantRun(`no runner called ${runner} (claude-code, codex, gemini, command)`);
+  if (!preset.argv.length) throw new AgentCantRun('The command runner needs --command');
+  const uses = preset.argv.some((a) => a.includes('{prompt}'));
+  const argv = preset.argv.map((a) => a.replaceAll('{prompt}', prompt));
+  try {
+    const out = await run(argv, { cwd, input: uses ? '' : prompt });
+    return preset.parse ? preset.parse(out) : out;
+  } catch (e) {
+    let why = e.message;
+    if (preset.parse && e.stdout) {
+      try { preset.parse(e.stdout); } catch (parsed) { why = parsed.message; }
+    }
+    throw new AgentCantRun(why);
+  }
+}
+
 // Returns the agent's text.
 export async function runAgent(prompt, { runner = 'claude-code', command, model, cwd }) {
   if (runner === 'anthropic') return anthropic(prompt, { model });

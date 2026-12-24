@@ -395,6 +395,20 @@ Reading needs nothing but the files. The `mk` CLI adds:
 
 Approval and signing have no non-interactive CLI.
 
+### `mk generate`
+
+Sets MakeAnything up for a game, in the stages above a person would hand out: plan, review, schema, adapters, nodes, links, assets
+and finish. The README describes them. What it holds to:
+
+- **A person approves the plan** before anything in the design is written, and the approval is for that exact text.
+- **A person signs each adapter** before it runs, so an adapter is checked without running first, then tried once signed, and a
+  failure sends it back, which means signing again.
+- **Everything is a draft,** and is checked by code: ids, kinds, sections, files named, and assets. It refuses `<bound>`, locks, stamps,
+  human-only sections, anything but `draft`, and any origin but `unknown`.
+- **It changes only what a stage allows.** Anything else is put back from git, so it needs a repository with everything committed.
+- **A task that keeps failing is undone,** and retried on the next run.
+- It doesn't commit, and the approval isn't signed, because nothing it makes has any authority until a person signs it.
+
 ## 12. Technology and forks
 
 - **Core and CLI:** plain Node with no build step, with types checked through JSDoc. This replaces my
@@ -483,5 +497,6 @@ On a copy of DNGN, leaving the upload untouched:
   not logged in, reporting "not judged".
 - **The agent window has only run against a scripted stand-in.** With the real `claude` CLI, only the not-logged-in path
   has been seen. Its text streaming and tool events are parsed from the documented format, and `--resume` has never run.
+- **`mk generate` has only run against a scripted stand-in,** so how good its plans and nodes are is unknown.
 - **Windows** has never been run. Starting agents and opening the browser are written for it, but untested.
 - **Teams** were tested with several generated identities, not several real people.
