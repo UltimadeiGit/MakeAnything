@@ -174,7 +174,7 @@ handler may also read and update an entry in a shared metadata file, such as DNG
 
 ## 5. Human signatures
 
-Every person has their own Ed25519 key pair.
+Every person has their own Ed25519 key pair, which they can use in every project.
 
 - **Public key:** `design/humans/<id>.yaml`, with a role. Changes to this roster must be signed by an
   owner. CI pins the first owner's key in a CI variable, outside the repo, so that an agent can't

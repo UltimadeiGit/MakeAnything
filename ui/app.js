@@ -76,7 +76,7 @@ function renderNav() {
           await state.reload();
         } else askUnlock();
       } }, icon(me ? 'lock-open' : 'key-round', 16), h('span', { class: 'identity-text' }, me ? [h('b', { class: 'ellipsis' }, me.name || me.id), h('span', {}, 'Signing unlocked')]
-        : [h('b', {}, d.humans.length ? 'Key locked' : 'No key yet'), h('span', {}, d.humans.length ? 'Unlock to sign' : 'Create yours')])),
+        : [h('b', {}, d.humans.length ? 'Key locked' : 'No key yet'), h('span', {}, d.humans.length ? 'Unlock to sign' : d.localIdentities.length ? 'Use yours' : 'Create yours')])),
       h('button', { class: 'icon-button nav-fold', title: 'Collapse the sidebar', 'aria-label': 'Collapse the sidebar', onclick: () => { prefs.set('navSmall', !prefs.navSmall); arrange(); } }, icon('panel-left', 16))),
   );
 }

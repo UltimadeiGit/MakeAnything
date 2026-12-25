@@ -18,7 +18,8 @@ mk init --ci --mk "<how CI runs mk>" --replace-red-workflow   # the workflow; se
 mk serve                           # the editor, at http://localhost:4870
 ```
 
-In the editor, click **No key yet** at the bottom left to create your signing key. Then define kinds and
+In the editor, click **No key yet** at the bottom left to create your signing key, or to
+use the one you already have from another project (`mk human create YOUR_ID` does the same). Then define kinds and
 sections under **Schema**, and bring assets in under **Import**. To import existing game data, write an adapter
 (`design/adapters/`, with `read()` and `list()`; [examples/dngn/gm.mjs](examples/dngn/gm.mjs) is a real one) and run `mk adopt KIND`.
 

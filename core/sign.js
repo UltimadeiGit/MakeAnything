@@ -16,8 +16,12 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-export function createIdentity(id, passphrase) {
+function checkId(id) {
   if (!/^[a-z0-9][\w-]*$/i.test(id)) throw new Error('an id may hold letters, digits, - and _');
+}
+
+export function createIdentity(id, passphrase) {
+  checkId(id);
   if (!passphrase || passphrase.length < 8) throw new Error('the passphrase needs at least 8 characters');
   if (fs.existsSync(keyFile(id))) throw new Error(`there is already a key for ${id} on this machine`);
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', {
@@ -43,6 +47,14 @@ export function unlock(id, passphrase) {
   } catch {
     throw new Error('wrong passphrase');
   }
+}
+
+// A key belongs to a person, not a project. So this uses the one on this machine if there is one, which
+// takes its passphrase, and otherwise makes it.
+export function ensureIdentity(id, passphrase) {
+  checkId(id);
+  if (!hasIdentity(id)) return createIdentity(id, passphrase);
+  return crypto.createPublicKey(unlock(id, passphrase)).export({ type: 'spki', format: 'pem' });
 }
 
 export function signRecord(key, record) {

@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeGame, secondHuman, errorsOf, sh } from './helpers.js';
 import { check } from '../core/check.js';
-import { ops, OpError, revokeHuman } from '../core/ops.js';
-import { unlock } from '../core/sign.js';
+import { createFirstOwner, ops, OpError, revokeHuman } from '../core/ops.js';
+import { ensureIdentity, rosterProblems, unlock } from '../core/sign.js';
 import { Project } from '../core/project.js';
 import { codeTrusted, execTrusted, noSignersYet, untrustedCode } from '../core/trust.js';
 import { mailbox } from '../core/mailbox.js';
@@ -23,6 +23,22 @@ test('a wrong passphrase does not unlock, and signing needs an unlocked key', ()
   const { p } = makeGame();
   assert.throws(() => unlock('ada', 'nope nope nope'), /wrong passphrase/);
   assert.throws(() => ops.bind(p, null, { id: 'sword', section: 'feel', text: 'A quick dash.' }), OpError);
+});
+
+test('someone with a key already can start another project with it', async () => {
+  const g = makeGame();
+  const key = g.reload().human('ada').public_key;
+  fs.rmSync(path.join(g.root, 'design/humans'), { recursive: true });
+  fs.rmSync(path.join(g.root, 'design/seals'), { recursive: true, force: true });
+  assert.throws(() => createFirstOwner(g.reload(), 'ada', 'Ada', 'nope nope nope', unlock), /wrong passphrase/);
+  assert.equal(g.reload().humans.length, 0);
+  createFirstOwner(g.reload(), 'ada', 'Ada', 'correct horse', unlock);
+  const p = g.reload();
+  assert.equal(p.human('ada').public_key, key);
+  assert.equal(p.human('ada').role, 'owner');
+  assert.deepEqual(rosterProblems(p.humans), []);
+  assert.equal(ensureIdentity('ada', 'correct horse'), key);
+  assert.throws(() => ensureIdentity('../ada', 'correct horse'), /an id may hold/);
 });
 
 test('an agent editing bound text fails the check', async () => {

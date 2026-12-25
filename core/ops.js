@@ -2,7 +2,7 @@
 // exists in the server's memory after a person typed their passphrase.
 import { boundIn, clean, entryHash, hashText, logEntries, newId, slug, syncHash, toYaml, writeDoc, writeFields, writeNode, fromYaml, FORMATS, WRITERS } from './format.js';
 import { contractHash, proposalHash } from './project.js';
-import { createIdentity, makeSeal, signRosterEntry, signerValidAt } from './sign.js';
+import { ensureIdentity, makeSeal, signRosterEntry, signerValidAt } from './sign.js';
 import { modeOf, flagHash } from './check.js';
 import { codeItem } from './trust.js';
 
@@ -502,7 +502,7 @@ export function blankBody(section) {
 // Identity, outside the op table: these involve a passphrase rather than a session.
 export function createFirstOwner(p, id, name, passphrase, unlockFn) {
   if (p.humans.length) throw new OpError('This project already has people on its roster. An owner has to add you');
-  const publicKey = createIdentity(id, passphrase);
+  const publicKey = ensureIdentity(id, passphrase);
   const session = { human: id, key: unlockFn(id, passphrase) };
   const entry = signRosterEntry(session, { id, name: name || id, role: 'owner', public_key: publicKey, added_by: id });
   p.store.write(p.p(`humans/${id}.yaml`), toYaml(entry));

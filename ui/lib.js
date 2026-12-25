@@ -119,13 +119,29 @@ export function askUnlock() {
       problem.hidden = false;
     };
     if (!humans.length) {
+      // A key belongs to a person, so one made for another project is offered first.
+      const mine = h('select', {}, localIdentities.map((x) => h('option', { value: x }, x)), h('option', { value: '' }, 'Make a new key'));
       const id = h('input', { autocomplete: 'username', placeholder: 'ada', required: true });
       const name = h('input', { autocomplete: 'name', placeholder: 'Ada Lovelace' });
-      const pass = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+      const pass = h('input', { type: 'password', required: true });
+      const idField = h('label', { class: 'field' }, 'Short id', id);
+      const passLabel = h('span', {});
+      const submit = h('button', { class: 'primary', type: 'submit' });
+      const sync = () => {
+        const reuse = !!mine.value;
+        idField.hidden = reuse;
+        id.required = !reuse;
+        pass.minLength = reuse ? 0 : 8;
+        pass.autocomplete = reuse ? 'current-password' : 'new-password';
+        passLabel.textContent = reuse ? `Passphrase for ${mine.value}` : 'Passphrase (at least 8 characters)';
+        submit.textContent = reuse ? 'Use this key' : 'Create my key';
+      };
+      mine.addEventListener('change', sync);
+      sync();
       showModal(h('form', { class: 'stack big', onsubmit: async (e) => {
         e.preventDefault();
         try {
-          const out = await post('/api/identity', { id: id.value.trim(), name: name.value.trim(), passphrase: pass.value });
+          const out = await post('/api/identity', { id: mine.value || id.value.trim(), name: name.value.trim(), passphrase: pass.value });
           setToken(out.token);
           await state.reload();
           finish(true);
@@ -134,9 +150,10 @@ export function askUnlock() {
       } },
       h('h2', {}, `You'd be the first owner of ${project.name}`),
       h('p', {}, 'Your signature is what agents can\'t fake. It marks what a human decided: verdicts, bound text and approvals. Your private key stays on this machine, encrypted with this passphrase.'),
-      h('label', { class: 'field' }, 'Short id', id), h('label', { class: 'field' }, 'Name', name),
-      h('label', { class: 'field' }, 'Passphrase (at least 8 characters)', pass), problem,
-      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Create my key'), cancel)));
+      localIdentities.length ? h('label', { class: 'field' }, 'Key', mine) : null,
+      idField, h('label', { class: 'field' }, 'Name', name),
+      h('label', { class: 'field' }, passLabel, pass), problem,
+      h('div', { class: 'row' }, submit, cancel)));
       return;
     }
     const known = humans.filter((x) => localIdentities.includes(x.id));

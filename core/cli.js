@@ -15,7 +15,7 @@ import { hasRed, redCommand } from './red.js';
 import { describeAsset } from './assets.js';
 import { addHuman, createFirstOwner, ops, revokeHuman } from './ops.js';
 import { untrustedCode } from './trust.js';
-import { createIdentity, unlock } from './sign.js';
+import { ensureIdentity, hasIdentity, unlock } from './sign.js';
 import { isRepo, tryGit } from './git.js';
 
 function parse(argv) {
@@ -400,10 +400,11 @@ async function human(flags, [verb, id]) {
   const p = loadOrFail(flags);
   if (verb === 'create') {
     if (!id) throw new Error('mk human create ID');
-    const passphrase = await askHidden('Choose a passphrase: ');
+    const existing = hasIdentity(id);
+    const passphrase = await askHidden(existing ? `Using the key for ${id} on this machine. Its passphrase: ` : 'Choose a passphrase: ');
     if (p.humans.length) {
-      const publicKey = createIdentity(id, passphrase);
-      console.log(`Your key is made. Send this to an owner, who runs: mk human add ${id} --public-key FILE\n\n${publicKey}`);
+      const publicKey = ensureIdentity(id, passphrase);
+      console.log(`Your key is ${existing ? 'ready' : 'made'}. Send this to an owner, who runs: mk human add ${id} --public-key FILE\n\n${publicKey}`);
     } else {
       createFirstOwner(p, id, flags.name, passphrase, unlock);
       const key = p.load().human(id).public_key;
