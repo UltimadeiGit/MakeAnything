@@ -29,6 +29,10 @@ const PLAN = {
   human_sections: [{ title: 'Playtest Notes', applies_to: ['item'], why: 'What it felt like.' }],
   questions: ['Is docs/design.md still current?'],
 };
+if (does.has('two-adapters')) {
+  PLAN.kinds.push({ id: 'foe', title: 'Foe', why: 'What you fight.', source: 'adapter', adapter: 'foes', sources: ['data/items.json'], expected: 1 });
+  for (const s of PLAN.sections) for (const list of [s.applies_to, s.required_for]) list.push('foe');
+}
 const yaml = (v) => JSON.stringify(v, null, 1); // JSON is YAML
 if (task.startsWith('plan')) {
   if (does.has('stray') && !retrying) w('src/game.js', '// an agent was here\n');
@@ -37,6 +41,8 @@ if (task.startsWith('plan')) {
   } else if (prompt.includes('add a boss kind')) {
     w('.mk-gen/plan.yaml', yaml({ ...PLAN, summary: 'Replanned with a boss.', }));
   } else w('.mk-gen/plan.yaml', yaml(PLAN));
+} else if (task.startsWith('write the adapter for the kind "foe"')) {
+  w('design/adapters/foes.mjs', "export default {\n  list: () => [{ id: 'slime', title: 'Slime', code: ['data/items.json'], sections: { does: 'Oozes.' } }],\n  read: () => ({ slime: { power: { value: 3, from: 'data/items.json' } } }),\n};\n");
 } else if (task.startsWith('write the adapter')) {
   if (does.has('bad-syntax') && !retrying) w('design/adapters/items.mjs', 'export default { oops');
   else if (does.has('sneaky-adapter') && !retrying) w('design/adapters/items.mjs', "import fs from 'node:fs';\nexport default { list: () => [], read: () => ({}) };\n");

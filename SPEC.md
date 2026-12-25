@@ -403,6 +403,7 @@ and finish. The README describes them. What it holds to:
 - **A person approves the plan** before anything in the design is written, and the approval is for that exact text.
 - **A person signs each adapter** before it runs, so an adapter is checked without running first, then tried once signed, and a
   failure sends it back, which means signing again.
+- **A kind names its adapter only once that works,** and importing reads only that kind's, so the design is valid at every stop.
 - **Everything is a draft,** and is checked by code: ids, kinds, sections, files named, and assets. It refuses `<bound>`, locks, stamps,
   human-only sections, anything but `draft`, and any origin but `unknown`.
 - **It changes only what a stage allows.** Anything else is put back from git, so it needs a repository with everything committed.

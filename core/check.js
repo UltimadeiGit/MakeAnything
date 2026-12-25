@@ -20,19 +20,25 @@ export async function loadAdapters(p) {
   return out;
 }
 
-// What the code says, as { nodeId: { field: { value, from } } }, for every kind with an adapter.
-export async function boundValues(p) {
+// What the code says, as { nodeId: { field: { value, from } } }, for every kind with an adapter, or `only` one.
+// With `onError`, a kind that can't be read is reported to it, and the rest are still read.
+export async function boundValues(p, { only = null, onError = null } = {}) {
   const adapters = await loadAdapters(p);
   const out = {};
   for (const kind of Object.values(p.kinds)) {
-    if (!kind.adapter) continue;
-    const adapter = adapters[kind.adapter];
-    if (!adapter) {
-      // One waiting for a signature is reported as that. Only a missing one is a problem here.
-      if (p.store.list(p.p('adapters')).some((f) => f.split('/').pop().replace(/\.m?js$/, '') === kind.adapter)) continue;
-      throw new Error(`${kind.id} uses an adapter called ${kind.adapter}, which isn't in design/adapters`);
+    if (!kind.adapter || (only && kind.id !== only)) continue;
+    try {
+      const adapter = adapters[kind.adapter];
+      if (!adapter) {
+        // One waiting for a signature is reported as that. Only a missing one is a problem here.
+        if (p.store.list(p.p('adapters')).some((f) => f.split('/').pop().replace(/\.m?js$/, '') === kind.adapter)) continue;
+        throw new Error(`${kind.id} uses an adapter called ${kind.adapter}, which isn't in design/adapters`);
+      }
+      Object.assign(out, adapter.read({ store: p.store, config: p.config, kind: kind.id }));
+    } catch (e) {
+      if (!onError) throw e;
+      onError(e);
     }
-    Object.assign(out, adapter.read({ store: p.store, config: p.config, kind: kind.id }));
   }
   return out;
 }
@@ -105,7 +111,7 @@ export async function check(p, { release = false, base = null } = {}) {
   // Code values, once per run.
   let values = {};
   try {
-    values = await boundValues(p);
+    values = await boundValues(p, { onError: (e) => error('adapter', 'design/adapters', e.message) });
   } catch (e) {
     error('adapter', 'design/adapters', e.message);
   }

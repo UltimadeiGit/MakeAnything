@@ -7,6 +7,7 @@ import { PNG, sh, errorsOf } from './helpers.js';
 import { Generator, Pause, checkPlan } from '../core/generate.js';
 import { Project } from '../core/project.js';
 import { check } from '../core/check.js';
+import { importFromAdapter } from '../core/adopt.js';
 import { mailbox } from '../core/mailbox.js';
 import { createFirstOwner } from '../core/ops.js';
 import { unlock } from '../core/sign.js';
@@ -256,6 +257,35 @@ test('an adapter that fails when run goes back to the agent, and the new version
   assert.equal(code, 0, run.lines.join('\n'));
   assert.match(run.lines.join('\n'), /signed, but it didn't work.*boom/);
   assert.equal(trusted, 2);
+});
+
+test('with several adapters, each is imported before the next is written, and the design is valid in between', async () => {
+  const g = game();
+  const between = [];
+  const { run, code } = await whole(g, { ask: async (q) => {
+    if (q.includes('Trust it')) between.push(errorsOf(await check(new Project(g.root))).map((i) => i.code));
+    return 'y';
+  } }, 'two-adapters');
+  assert.equal(code, 0, run.lines.join('\n'));
+  // All that's wrong at each pause is what the person is being asked to sign.
+  assert.deepEqual(between, [['untrusted-code'], ['untrusted-code']]);
+  const p = new Project(g.root);
+  assert.equal(p.kinds.item.adapter, 'items');
+  assert.equal(p.kinds.foe.adapter, 'foes');
+  assert.match(p.node('sword').sections.find((s) => s.id === 'stats').body, /power: 35/);
+  assert.match(p.node('slime').sections.find((s) => s.id === 'stats').body, /power: 3/);
+  assert.deepEqual(errorsOf(await check(p)), []);
+});
+
+test('a kind whose adapter is missing is reported, and doesn\'t stop another from being imported', async () => {
+  const g = game();
+  await whole(g);
+  for (const k of ['boss', 'foe']) g.w(`design/schema/kinds/${k}.yaml`, `id: ${k}\ntitle: ${k}\nadapter: ${k}-adapter\n`);
+  fs.rmSync(path.join(g.root, 'design/nodes/item/sword.md'));
+  assert.deepEqual((await importFromAdapter(new Project(g.root), 'item')).made, ['sword']);
+  const said = errorsOf(await check(new Project(g.root))).filter((i) => i.code === 'adapter').map((i) => i.message).join('\n');
+  assert.match(said, /boss-adapter/);
+  assert.match(said, /foe-adapter/);
 });
 
 test('with no key, it stops before an adapter and says how to make one', async () => {

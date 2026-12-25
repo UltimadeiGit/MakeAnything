@@ -112,7 +112,7 @@ export function createServer(root, { log = () => {} } = {}) {
     const handlers = await loadHandlers(p);
     const context = handlerContext(p);
     let values = {};
-    try { values = await boundValues(p); } catch { /* reported by the check */ }
+    try { values = await boundValues(p, { onError() {} }); } catch { /* reported by the check */ }
     const pending = [...p.proposals.values()].filter((x) => x.meta.status === 'pending' && id in x.nodes).map((x) => ({ id: x.id, title: x.meta.title, section: x.section, body: x.nodes[id], hash: proposalHash(x), created_by: x.meta.created_by }));
     const incoming = [...p.nodes.values()].filter((o) => (o.meta.links || []).some((l) => l.to === id)).map((o) => ({ id: o.id, title: o.meta.title, type: o.meta.links.find((l) => l.to === id).type }));
     const kind = p.kinds[n.meta.kind];

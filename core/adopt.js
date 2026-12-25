@@ -9,7 +9,8 @@ export async function importFromAdapter(p, kindId, { status = 'live' } = {}) {
   const adapter = (await loadAdapters(p))[kind.adapter];
   if (!adapter) throw new Error(`the adapter ${kind.adapter} isn't there, or hasn't been signed. Run \`mk trust --as YOUR_ID\``);
   if (!adapter.list) throw new Error(`the adapter ${kind.adapter} has no list()`);
-  const values = await boundValues(p);
+  // Only this kind's, as the others' adapters may not be written yet, or may be broken.
+  const values = await boundValues(p, { only: kindId });
   const made = [];
   for (const item of adapter.list({ store: p.store, config: p.config, kind: kindId })) {
     if (item.id !== slug(item.id)) throw new Error(`the id "${item.id}" should be lower-case, with hyphens`);

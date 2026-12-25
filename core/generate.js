@@ -399,7 +399,8 @@ export class Generator {
     const p = this.p();
     const w = (rel, value) => { if (!p.store.exists(rel)) p.store.write(rel, toYaml(value)); };
     for (const k of kinds) {
-      w(p.p(`schema/kinds/${k.id}.yaml`), { id: k.id, title: k.title, ...(k.source === 'adapter' ? { adapter: k.adapter } : {}), slots: k.slots || {} });
+      // Its adapter is named once that works (nameAdapter), so that the design is valid whenever this stops.
+      w(p.p(`schema/kinds/${k.id}.yaml`), { id: k.id, title: k.title, slots: k.slots || {} });
     }
     for (const { ...s } of sections) {
       s.fields = (s.fields || []).map(({ bound, ...f }) => f);
@@ -479,6 +480,13 @@ export class Generator {
     return errors.slice(0, 15);
   }
 
+  nameAdapter(kind) {
+    const p = this.p();
+    const file = p.kinds[kind.id]._file;
+    const { id, title, ...rest } = fromYaml(p.store.read(file));
+    if (!rest.adapter) p.store.write(file, toYaml({ id, title, adapter: kind.adapter, ...rest }));
+  }
+
   async adapter(kind) {
     const p = this.p();
     const file = `design/adapters/${kind.adapter}.mjs`;
@@ -516,6 +524,7 @@ export class Generator {
       this.p();
       const problems = await this.tryAdapter(kind);
       if (!problems.length) {
+        this.nameAdapter(kind);
         const { made } = await importFromAdapter(this.p(), kind.id, { status: 'draft' });
         this.state.made.push(...made);
         this.state.tasks[key] = { ok: true, imported: true };
