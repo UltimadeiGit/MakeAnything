@@ -51,6 +51,24 @@ Agents get no shell unless you add `--allow-run`. Without a terminal, it stops a
 `mk generate --approve` approves a plan you've read. Runners are `claude-code`, `codex` and `gemini` (presets that haven't been
 tried), and `command`, for any other agent CLI.
 
+## The timeline
+
+The **Timeline** tab is the plan, kept in `design/timeline.yaml`: phases in order (months, say, or a milestone such as
+a festival), each with goals in order of priority. Click a goal's circle to move it from to do, to in progress, to done.
+Drag goals to reprioritise them or move them to another phase. Double-click a title to rename it. An agent can edit
+the file by hand, and the board moves to match.
+
+```yaml
+start: 2026-12-25
+phases:
+  - id: january
+    title: January
+    ends: 2027-01-31
+    goals:
+      - { id: g-1a2b3c, title: Prototype lightning and water, status: doing, about: [elements] }
+  - { id: next-fest, title: Steam Next Fest, ends: 2027-06-14, milestone: true, goals: [] }
+```
+
 ## The agent window
 
 Press **Ctrl+J** or click **Ask agent**. The window floats over everything, can be dragged and resized, and stays

@@ -1,6 +1,7 @@
 // The concept graph. It stays on the page while nodes open beside it, and keeps its elements between
 // updates, so that whatever changes can move from where it is instead of the whole picture being redrawn.
-import { h, state, post, nodeLink, kindColor, icon, assetUrl } from './lib.js';
+// It's laid out as a tree, left to right, along `part-of` links. Other links show for the node you point at.
+import { h, state, nodeLink, kindColor, icon, assetUrl } from './lib.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const s = (tag, attrs = {}, ...kids) => {
@@ -10,17 +11,14 @@ const s = (tag, attrs = {}, ...kids) => {
   return el;
 };
 
-const BOX = { w: 178, h: 46 };
+const BOX = { w: 212, h: 46 };
+const STEP = { x: BOX.w + 64, y: BOX.h + 10 };
+const GRID = { most: 12, gap: 18, pad: 12 }; // leaves beyond `most` wrap into columns inside a frame
 const DURATION = 480;
+const GROUP = '@kind/'; // nodes with no parent and no children are gathered under one of these per kind
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ease = (t) => 1 - (1 - t) ** 3;
 const lerp = (a, b, t) => a + (b - a) * t;
-
-function hash(text) {
-  let n = 7;
-  for (const c of text) n = (n * 33 + c.charCodeAt(0)) >>> 0;
-  return n;
-}
 
 const saved = {
   key: (k) => `mk.graph.${state.data.project.name}.${k}`,
@@ -33,21 +31,25 @@ const saved = {
 let pane = null;
 let svg = null;
 let camera = null;
+let frameLayer = null;
 let edgeLayer = null;
 let nodeLayer = null;
 let countEl = null;
 let legendEl = null;
 let searchList = null;
+let linksButton = null;
 
 let collapsed = null;
 let hiddenKinds = new Set();
+let showLinks = false;
 let view = { x: 0, y: 0, k: 0.8 };
-let pins = {};
 
 const nodes = new Map(); // id -> { g, data, at: {x,y,o,s}, home: {x,y}, leaving, ... }
-const edges = new Map(); // key -> { g, path, label, from, to, type, o, leaving }
-const memory = new Map(); // where a node last was, so that folding and unfolding returns it there
+const edges = new Map(); // key -> { g, path, label, from, to, type, tree, o, leaving }
+const frames = new Map(); // parent id -> { rect, kids, o, leaving }
+let leads = new Map(); // parent id -> the one child whose line stands for a framed family
 let selected = null;
+let hovered = null;
 let placed = false;
 let anim = null;
 let cameraAnim = null;
@@ -55,162 +57,131 @@ let width = 0;
 
 // --- what is showing -------------------------------------------------------------------------------
 
+const plural = (word) => (/[^aeiou]y$/i.test(word) ? `${word.slice(0, -1)}ies` : /(s|x|z|ch|sh)$/i.test(word) ? `${word}es` : `${word}s`);
+
+// The nodes, with a stand-in group for each kind's loose nodes, so that they don't float about alone.
+let familyCache = null;
 function family() {
-  const byId = new Map(state.data.nodes.map((n) => [n.id, n]));
+  if (familyCache?.data === state.data) return familyCache;
+  const real = state.data.nodes;
+  const byId = new Map(real.map((n) => [n.id, n]));
+  const hasKids = new Set(real.filter((n) => n.parent && byId.has(n.parent)).map((n) => n.parent));
+  const loose = real.filter((n) => !(n.parent && byId.has(n.parent)) && !hasKids.has(n.id));
+  const groups = [];
+  const parentOf = new Map(real.map((n) => [n.id, n.parent && byId.has(n.parent) ? n.parent : null]));
+  for (const kind of state.data.kinds) {
+    const mine = loose.filter((n) => n.kind === kind.id);
+    if (mine.length < 2) continue;
+    const id = `${GROUP}${kind.id}`;
+    groups.push({ id, kind: kind.id, title: plural(kind.title || kind.id), virtual: true, links: [], assets: [], status: 'live' });
+    for (const n of mine) parentOf.set(n.id, id);
+  }
+  const all = [...real, ...groups];
+  const every = new Map(all.map((n) => [n.id, n]));
   const children = new Map();
-  for (const n of state.data.nodes) if (n.parent && byId.has(n.parent)) children.set(n.parent, [...(children.get(n.parent) || []), n.id]);
-  return { byId, children };
+  for (const n of all) {
+    const up = parentOf.get(n.id);
+    if (up) children.set(up, [...(children.get(up) || []), n.id]);
+  }
+  familyCache = { data: state.data, all, byId: every, children, parentOf };
+  return familyCache;
 }
 
 // What stands in for a node: the outermost folded group that it's inside, or itself.
-function standIn(id, byId) {
+function standIn(id, f) {
   let result = id;
   const seen = new Set([id]);
-  for (let n = byId.get(id); n?.parent && byId.has(n.parent) && !seen.has(n.parent); n = byId.get(n.parent)) {
-    seen.add(n.parent);
-    if (collapsed.has(n.parent)) result = n.parent;
+  for (let up = f.parentOf.get(id); up && !seen.has(up); up = f.parentOf.get(up)) {
+    seen.add(up);
+    if (collapsed.has(up)) result = up;
   }
   return result;
 }
 
-function ancestors(id, byId) {
+function ancestors(id, f) {
   const out = [];
   const seen = new Set([id]);
-  for (let n = byId.get(id); n?.parent && byId.has(n.parent) && !seen.has(n.parent); n = byId.get(n.parent)) {
-    seen.add(n.parent);
-    out.push(n.parent);
+  for (let up = f.parentOf.get(id); up && !seen.has(up); up = f.parentOf.get(up)) {
+    seen.add(up);
+    out.push(up);
   }
   return out;
 }
 
 function wanted() {
-  const { byId, children } = family();
+  const f = family();
   if (!collapsed) {
     const held = saved.read('collapsed');
-    // Big families start folded, because a hundred boxes help nobody.
-    collapsed = new Set(held || [...children.entries()].filter(([, c]) => c.length > 3).map(([id]) => id));
+    // Only the top of each tree starts open. A hundred boxes at once help nobody.
+    collapsed = new Set(held || [...f.children.keys()].filter((id) => f.parentOf.get(id)));
     hiddenKinds = new Set(saved.read('hiddenKinds') || []);
+    showLinks = !!saved.read('showLinks');
   }
-  const visible = state.data.nodes.filter((n) => !hiddenKinds.has(n.kind) && standIn(n.id, byId) === n.id);
+  const visible = f.all.filter((n) => !hiddenKinds.has(n.kind) && standIn(n.id, f) === n.id);
   const shown = new Set(visible.map((n) => n.id));
   const links = new Map();
-  for (const n of state.data.nodes) {
+  const add = (from, to, type, tree) => {
+    if (from === to || !shown.has(from) || !shown.has(to)) return;
+    const key = `${from}|${to}|${type}`;
+    if (!links.has(key) || tree) links.set(key, { key, from, to, type, tree });
+  };
+  for (const n of f.all) {
+    const up = f.parentOf.get(n.id);
+    // A node's place in the tree is a line too, even when it's only in a group of its kind.
+    if (up) add(n.id, up, n.virtual || up.startsWith(GROUP) ? 'in-group' : 'part-of', true);
     for (const link of n.links) {
-      if (!byId.has(link.to)) continue;
-      const from = standIn(n.id, byId);
-      const to = standIn(link.to, byId);
-      if (from === to || !shown.has(from) || !shown.has(to)) continue;
-      links.set(`${from}|${to}|${link.type}`, { key: `${from}|${to}|${link.type}`, from, to, type: link.type });
+      if (!f.byId.has(link.to) || (link.type === 'part-of' && link.to === up)) continue;
+      add(standIn(n.id, f), standIn(link.to, f), link.type, false);
     }
   }
-  return { visible, shown, links, byId, children };
+  return { visible, shown, links, f };
 }
 
 // --- where things go -------------------------------------------------------------------------------
 
-// Children fan out from their parent, away from the middle of the picture.
-function fan(parent, kids, middle) {
-  const out = new Map();
-  const base = Math.atan2(parent.y - middle.y, parent.x - middle.x);
-  const outward = Number.isFinite(base) && (parent.x !== middle.x || parent.y !== middle.y) ? base : -Math.PI / 2;
-  let i = 0;
-  let ring = 0;
-  while (i < kids.length) {
-    const r = 150 + ring * 92;
-    const room = Math.max(3, Math.floor((2 * Math.PI * r) / (BOX.w * 0.72)));
-    const here = Math.min(room, kids.length - i);
-    const whole = kids.length > 5 || ring > 0;
-    const spread = whole ? Math.PI * 2 * (here / room) : Math.min(Math.PI * 0.9, here * 0.5);
-    for (let j = 0; j < here; j++) {
-      const a = outward + (here === 1 ? 0 : (j / (whole && here === room ? here : here - 1) - (whole && here === room ? 0 : 0.5)) * spread);
-      out.set(kids[i + j], { x: parent.x + Math.cos(a) * r * 1.2, y: parent.y + Math.sin(a) * r * 0.82 });
-    }
-    i += here;
-    ring++;
-  }
-  return out;
-}
-
-function layout(visible, links, originOf, restore) {
-  const pos = new Map();
-  const first = !placed;
-  const existing = visible.filter((n) => nodes.get(n.id)?.home && !nodes.get(n.id).leaving);
-  const middle = existing.length
-    ? { x: existing.reduce((a, n) => a + nodes.get(n.id).home.x, 0) / existing.length, y: existing.reduce((a, n) => a + nodes.get(n.id).home.y, 0) / existing.length }
-    : { x: 0, y: 0 };
-  const groups = new Map();
+// A tidy tree: each depth is a column, and a parent sits in the middle of what's under it. A family of
+// many leaves wraps into a grid, so that it's as wide as it needs to be and no taller.
+function layout(visible, f) {
+  const shown = new Set(visible.map((n) => n.id));
+  const kidsOf = new Map();
+  const roots = [];
   for (const n of visible) {
-    const held = nodes.get(n.id);
-    if (pins[n.id]) pos.set(n.id, { ...pins[n.id], m: 0 });
-    else if (restore?.has(n.id)) pos.set(n.id, { ...restore.get(n.id), m: 0 });
-    else if (held?.home && !held.leaving) pos.set(n.id, { ...held.home, m: 0.1 });
-    else if (memory.has(n.id)) pos.set(n.id, { ...memory.get(n.id), m: 0.4 });
-    else if (originOf.get(n.id)) groups.set(originOf.get(n.id), [...(groups.get(originOf.get(n.id)) || []), n.id]);
-    else {
-      const a = hash(n.id) % 360;
-      const r = 60 + (hash(`${n.id}r`) % 520);
-      pos.set(n.id, { x: Math.cos(a) * r, y: Math.sin(a) * r, m: 1 });
-    }
+    const up = f.parentOf.get(n.id);
+    if (up && shown.has(up)) kidsOf.set(up, [...(kidsOf.get(up) || []), n]);
+    else roots.push(n);
   }
-  for (const [origin, kids] of groups) {
-    const at = pos.get(origin) || nodes.get(origin)?.home || middle;
-    for (const [id, p] of fan(at, kids, middle)) pos.set(id, { ...p, m: 0.55 });
-  }
-  const list = [...pos.values()];
-  // Only newcomers make room. If nothing came in, everything stays where it is.
-  const incoming = visible.some((n) => !nodes.get(n.id)?.home || nodes.get(n.id).leaving);
-  const ticks = first ? 280 : incoming ? 70 : 0;
-  const all = [...links.values()];
-  for (let t = 0; t < ticks; t++) {
-    const heat = 1 - t / ticks;
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i];
-      for (let j = i + 1; j < list.length; j++) {
-        const b = list[j];
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const d2 = Math.max(dx * dx + dy * dy, 30);
-        const f = (62000 / d2) * heat;
-        const d = Math.sqrt(d2);
-        a.x += (dx / d) * f * a.m;
-        a.y += (dy / d) * f * 0.62 * a.m;
-        b.x -= (dx / d) * f * b.m;
-        b.y -= (dy / d) * f * 0.62 * b.m;
-      }
-      a.x -= a.x * 0.012 * heat * a.m;
-      a.y -= a.y * 0.012 * heat * a.m;
+  const size = (n) => (kidsOf.get(n.id) || []).length;
+  const order = (a, b) => (size(b) > 0) - (size(a) > 0) || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title);
+  roots.sort((a, b) => !!a.virtual - !!b.virtual || size(b) - size(a) || order(a, b));
+  const pos = new Map();
+  const grids = new Map();
+  const lead = new Map();
+
+  const place = (n, x, top) => {
+    const kids = (kidsOf.get(n.id) || []).sort(order);
+    if (!kids.length) {
+      pos.set(n.id, { x, y: top + STEP.y / 2 });
+      return STEP.y;
     }
-    for (const e of all) {
-      const a = pos.get(e.from);
-      const b = pos.get(e.to);
-      const f = 0.012 * heat;
-      a.x += (b.x - a.x) * f * a.m;
-      a.y += (b.y - a.y) * f * a.m;
-      b.x -= (b.x - a.x) * f * b.m;
-      b.y -= (b.y - a.y) * f * b.m;
+    let height = 0;
+    if (kids.length > GRID.most && kids.every((k) => !size(k))) {
+      const cols = Math.ceil(kids.length / GRID.most);
+      const rows = Math.ceil(kids.length / cols);
+      kids.forEach((k, i) => pos.set(k.id, { x: x + STEP.x + GRID.pad + Math.floor(i / rows) * (BOX.w + GRID.gap), y: top + GRID.pad + (i % rows) * STEP.y + STEP.y / 2 }));
+      height = rows * STEP.y + GRID.pad * 2;
+      grids.set(n.id, kids.map((k) => k.id));
+      lead.set(n.id, kids[0].id);
+    } else {
+      for (const k of kids) height += place(k, x + STEP.x, top + height) + (size(k) ? 14 : 0);
+      height -= size(kids.at(-1)) ? 14 : 0;
     }
-  }
-  // No two boxes on top of each other. What moved least so far gives way least.
-  for (let round = 0; round < 80; round++) {
-    let moved = false;
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const over = { x: BOX.w + 18 - Math.abs(a.x - b.x), y: BOX.h + 16 - Math.abs(a.y - b.y) };
-        if (over.x <= 0 || over.y <= 0) continue;
-        moved = true;
-        const axis = over.y < over.x ? 'y' : 'x';
-        const way = (a[axis] - b[axis] || (hash(`${i}`) % 2 ? 1 : -1)) > 0 ? 1 : -1;
-        const share = a.m + b.m;
-        if (!share) continue;
-        a[axis] += way * over[axis] * (a.m / share);
-        b[axis] -= way * over[axis] * (b.m / share);
-      }
-    }
-    if (!moved) break;
-  }
-  return pos;
+    const ys = kids.map((k) => pos.get(k.id).y);
+    pos.set(n.id, { x, y: grids.has(n.id) ? top + height / 2 : (Math.min(...ys) + Math.max(...ys)) / 2 });
+    return Math.max(height, STEP.y);
+  };
+  let top = 0;
+  for (const r of roots) top += place(r, 0, top) + 36;
+  return { pos, grids, lead };
 }
 
 // --- drawing ---------------------------------------------------------------------------------------
@@ -234,7 +205,7 @@ function clip(text, most) {
   return text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text;
 }
 
-function paint(entry, n, kids) {
+function paint(entry, n, kids, root) {
   const { parts } = entry;
   entry.data = n;
   const hub = kids.length > 0;
@@ -246,20 +217,23 @@ function paint(entry, n, kids) {
     entry.thumbKey = thumbKey;
   }
   const left = -BOX.w / 2 + (parts.thumb ? 46 : 15);
-  const room = (hub ? 15 : 21) + (parts.thumb ? 0 : 4);
+  const room = (hub ? 21 : 27) + (parts.thumb ? 0 : 4);
   parts.title.setAttribute('x', left);
   parts.sub.setAttribute('x', left);
   parts.title.textContent = clip(n.title, room);
   const kind = state.data.kinds.find((k) => k.id === n.kind)?.title || n.kind;
-  parts.sub.textContent = hub ? `${kind} · ${kids.length} inside` : kind;
-  parts.tip.textContent = n.title;
+  const folded = collapsed.has(n.id);
+  parts.sub.textContent = n.virtual ? `${kids.length} with no parent` : hub ? `${kind} · ${kids.length} inside` : kind;
+  parts.tip.textContent = n.virtual ? `Every ${kind.toLowerCase()} that isn't part of anything` : n.title;
   parts.stripe.setAttribute('fill', kindColor(n.kind));
   parts.toggle.style.display = hub ? '' : 'none';
-  parts.chevron.setAttribute('transform', `translate(${BOX.w / 2 - 17} 0) rotate(${collapsed.has(n.id) ? 0 : 90})`);
+  parts.chevron.setAttribute('transform', `translate(${BOX.w / 2 - 17} 0) rotate(${folded ? 0 : 180})`);
   entry.g.classList.toggle('hub', hub);
+  entry.g.classList.toggle('root', root);
+  entry.g.classList.toggle('group', !!n.virtual);
   entry.g.classList.toggle('flagged', n.flagsOpen > 0);
   entry.g.classList.toggle('draft', n.status === 'draft');
-  entry.g.setAttribute('aria-label', `${n.title}, ${kind}${hub ? `, ${kids.length} inside, ${collapsed.has(n.id) ? 'folded' : 'unfolded'}` : ''}${n.flagsOpen ? ', has a desync warning' : ''}`);
+  entry.g.setAttribute('aria-label', `${n.title}, ${n.virtual ? 'group' : kind}${hub ? `, ${kids.length} inside, ${folded ? 'folded' : 'unfolded'}` : ''}${n.flagsOpen ? ', has a desync warning' : ''}`);
 }
 
 function makeNode(n) {
@@ -271,6 +245,8 @@ function makeNode(n) {
   const toggle = s('g', { class: 'g-toggle' }, s('rect', { x: BOX.w / 2 - 34, y: -BOX.h / 2, width: 34, height: BOX.h, fill: 'transparent' }), chevron);
   const g = s('g', { class: 'g-node', tabindex: 0, role: 'button', 'data-id': n.id }, tip, s('rect', { class: 'g-box', x: -BOX.w / 2, y: -BOX.h / 2, width: BOX.w, height: BOX.h, rx: 10 }), stripe, title, sub, toggle);
   const entry = { g, parts: { title, sub, tip, stripe, toggle, chevron, thumb: null }, at: null, home: null };
+  // A group of a kind has no page of its own, so the whole box folds it.
+  const open = () => (n.virtual ? flip(n.id) : (location.hash = nodeLink(n.id)));
 
   let press = null;
   toggle.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -278,41 +254,36 @@ function makeNode(n) {
     e.stopPropagation();
     flip(n.id);
   });
+  // Dragging a box moves the view, as dragging the background does. Only a click opens it.
   g.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
-    press = { sx: e.clientX, sy: e.clientY, ox: entry.at.x, oy: entry.at.y, moved: false };
+    press = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false };
     g.setPointerCapture(e.pointerId);
   });
   g.addEventListener('pointermove', (e) => {
     if (!press) return;
-    const dx = (e.clientX - press.sx) / view.k;
-    const dy = (e.clientY - press.sy) / view.k;
+    const dx = e.clientX - press.sx;
+    const dy = e.clientY - press.sy;
     if (Math.abs(dx) + Math.abs(dy) > 4) press.moved = true;
     if (!press.moved) return;
-    entry.at.x = press.ox + dx;
-    entry.at.y = press.oy + dy;
-    entry.home = { x: entry.at.x, y: entry.at.y };
-    g.classList.add('dragging');
-    place(entry);
-    drawEdges();
+    stopCamera();
+    view.x = press.vx + dx;
+    view.y = press.vy + dy;
+    applyCamera();
   });
   g.addEventListener('pointerup', () => {
     if (!press) return;
     const { moved } = press;
     press = null;
-    g.classList.remove('dragging');
-    if (moved) {
-      const at = { x: Math.round(entry.at.x), y: Math.round(entry.at.y) };
-      pins[n.id] = at;
-      memory.set(n.id, at);
-      post('/api/op/saveLayout', { positions: { [n.id]: at } });
-    } else location.hash = nodeLink(n.id);
+    if (!moved) open();
   });
+  g.addEventListener('pointerenter', () => { hovered = n.id; highlight(); });
+  g.addEventListener('pointerleave', () => { if (hovered === n.id) hovered = null; highlight(); });
   g.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') location.hash = nodeLink(n.id);
+    if (e.key === 'Enter') open();
     if ((e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') && entry.g.classList.contains('hub')) {
       e.preventDefault();
-      flip(n.id);
+      if ((e.key === 'ArrowRight') === collapsed.has(n.id) || e.key === ' ') flip(n.id);
     }
   });
   return entry;
@@ -321,8 +292,8 @@ function makeNode(n) {
 function makeEdge(link) {
   const path = s('path', { class: 'g-line' });
   const label = s('text', { class: 'g-link-label' });
-  label.textContent = state.data.linkTypes[link.type]?.title || link.type;
-  const g = s('g', { class: `g-edge ${link.type}` }, path, label);
+  label.textContent = state.data.linkTypes[link.type]?.title || link.type.replace(/-/g, ' ');
+  const g = s('g', { class: `g-edge ${link.type} ${link.tree ? 'tree' : 'cross'}` }, path, label);
   return { ...link, g, path, label, o: 0 };
 }
 
@@ -332,21 +303,57 @@ function place(entry) {
   entry.g.style.opacity = o;
 }
 
+// Where a framed family's box is now, from where its members are now, so it moves with them.
+function frameBox(kids) {
+  const at = kids.map((id) => nodes.get(id)?.at).filter(Boolean);
+  if (!at.length) return null;
+  const x0 = Math.min(...at.map((p) => p.x)) - BOX.w / 2 - GRID.pad;
+  const x1 = Math.max(...at.map((p) => p.x)) + BOX.w / 2 + GRID.pad;
+  const y0 = Math.min(...at.map((p) => p.y)) - BOX.h / 2 - GRID.pad + 2;
+  const y1 = Math.max(...at.map((p) => p.y)) + BOX.h / 2 + GRID.pad - 2;
+  return { x0, x1, y0, y1 };
+}
+
 function drawEdges() {
+  for (const f of frames.values()) {
+    const b = frameBox(f.kids);
+    if (!b) continue;
+    f.rect.setAttribute('x', b.x0);
+    f.rect.setAttribute('y', b.y0);
+    f.rect.setAttribute('width', b.x1 - b.x0);
+    f.rect.setAttribute('height', b.y1 - b.y0);
+    f.rect.style.opacity = f.o;
+    f.box = b;
+  }
   for (const e of edges.values()) {
     const a = nodes.get(e.from)?.at;
     const b = nodes.get(e.to)?.at;
     if (!a || !b) continue;
-    // A slight curve, so that lines meeting at one node can be told apart.
+    e.g.style.opacity = e.o;
+    if (e.tree) {
+      // From the parent's right side to the child's left, or to the frame its family is in.
+      const framed = frames.get(e.to);
+      if (framed && !framed.leaving && framed.kids.includes(e.from) && leads.get(e.to) !== e.from) {
+        e.path.setAttribute('d', '');
+        continue;
+      }
+      const x0 = b.x + BOX.w / 2;
+      const y0 = b.y;
+      const x1 = framed?.box && framed.kids.includes(e.from) ? framed.box.x0 : a.x - BOX.w / 2;
+      const y1 = framed?.box && framed.kids.includes(e.from) ? (framed.box.y0 + framed.box.y1) / 2 : a.y;
+      const mid = (x0 + x1) / 2;
+      e.path.setAttribute('d', `M${x0} ${y0} C${mid} ${y0} ${mid} ${y1} ${x1} ${y1}`);
+      continue;
+    }
+    // Other links arc clear of the tree's lines, so the two can be told apart.
     const mx = (a.x + b.x) / 2;
     const my = (a.y + b.y) / 2;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    const bend = 0.07;
+    const bend = 0.18;
     const cx = mx - dy * bend;
     const cy = my + dx * bend;
     e.path.setAttribute('d', `M${a.x} ${a.y} Q${cx} ${cy} ${b.x} ${b.y}`);
-    e.g.style.opacity = e.o;
     e.label.setAttribute('x', (a.x + 2 * cx + b.x) / 4);
     e.label.setAttribute('y', (a.y + 2 * cy + b.y) / 4 - 4);
   }
@@ -356,6 +363,11 @@ const applyCamera = () => {
   camera.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
   svg.style.setProperty('--grid', `${24 * view.k}px`);
   svg.style.backgroundPosition = `${view.x}px ${view.y}px`;
+};
+
+const stopCamera = () => {
+  if (cameraAnim) cancelAnimationFrame(cameraAnim);
+  cameraAnim = null;
 };
 
 // Boxes and the camera run separately, so that moving the view never strands a box halfway. A new
@@ -388,8 +400,7 @@ function animate(moves, targetView) {
     }
   }
   if (targetView) {
-    if (cameraAnim) cancelAnimationFrame(cameraAnim);
-    cameraAnim = null;
+    stopCamera();
     if (!span) {
       view = { ...targetView };
       applyCamera();
@@ -436,40 +447,51 @@ function reveal(points) {
 
 // --- keeping up ------------------------------------------------------------------------------------
 
+// The node you point at, or else the open one, shows its links and the way up to its root.
 function highlight() {
+  const focus = hovered && nodes.has(hovered) ? hovered : selected;
   const near = new Set();
+  const path = new Set();
+  const f = family();
+  if (focus) for (let id = focus; id; id = f.parentOf.get(id)) path.add(id);
   for (const e of edges.values()) {
-    const on = !e.leaving && (e.from === selected || e.to === selected);
+    const on = !e.leaving && (e.from === focus || e.to === focus);
+    const trail = e.tree && path.has(e.from) && path.has(e.to);
     e.g.classList.toggle('on', on);
+    e.g.classList.toggle('trail', trail && !on);
     if (on) {
       near.add(e.from);
       near.add(e.to);
     }
   }
-  svg.classList.toggle('has-selection', !!selected && nodes.has(selected) && !nodes.get(selected).leaving);
+  svg.classList.toggle('has-selection', !!focus && nodes.has(focus) && !nodes.get(focus).leaving);
+  svg.classList.toggle('show-links', showLinks);
   for (const [id, entry] of nodes) {
     entry.g.classList.toggle('selected', id === selected);
-    entry.g.classList.toggle('near', near.has(id));
+    entry.g.classList.toggle('hovered', id === hovered);
+    entry.g.classList.toggle('near', near.has(id) || path.has(id));
     entry.g.setAttribute('aria-current', id === selected ? 'true' : 'false');
   }
 }
 
-function sync({ focus, restore } = {}) {
+function sync({ focus } = {}) {
   if (!pane) return;
-  const { visible, shown, links, byId, children } = wanted();
+  const { visible, shown, links, f } = wanted();
   const first = !placed;
 
   // Where each newcomer comes out of, and where each leaver goes into.
   const originOf = new Map();
   for (const n of visible) {
     if (nodes.has(n.id) && !nodes.get(n.id).leaving) continue;
-    originOf.set(n.id, ancestors(n.id, byId).find((a) => nodes.has(a) && !nodes.get(a).leaving && shown.has(a)) || null);
+    originOf.set(n.id, ancestors(n.id, f).find((a) => nodes.has(a) && !nodes.get(a).leaving && shown.has(a)) || null);
   }
 
-  const targets = layout(visible, links, originOf, restore);
+  const { pos: targets, grids, lead } = layout(visible, f);
+  leads = lead;
   const moves = [];
   const opening = [];
   let order = 0;
+  const roots = new Set(visible.filter((n) => !f.parentOf.get(n.id) || !shown.has(f.parentOf.get(n.id))).map((n) => n.id));
 
   for (const n of visible) {
     let entry = nodes.get(n.id);
@@ -485,11 +507,10 @@ function sync({ focus, restore } = {}) {
     }
     entry.leaving = false;
     entry.home = { x: to.x, y: to.y };
-    memory.set(n.id, entry.home);
-    paint(entry, n, children.get(n.id) || []);
+    paint(entry, n, f.children.get(n.id) || [], roots.has(n.id));
     if (origin && (fresh || originOf.has(n.id))) opening.push(to);
     const a = { ...entry.at };
-    const delay = fresh && origin ? Math.min(order++ * 12, 180) : 0;
+    const delay = fresh && origin ? Math.min(order++ * 10, 160) : 0;
     moves.push({
       delay,
       step(t) {
@@ -510,7 +531,7 @@ function sync({ focus, restore } = {}) {
   for (const [id, entry] of nodes) {
     if (shown.has(id)) continue;
     entry.leaving = true;
-    const into = standIn(id, byId);
+    const into = standIn(id, f);
     const dest = targets.get(into) || entry.at;
     const a = { ...entry.at };
     entry.g.style.pointerEvents = 'none';
@@ -531,6 +552,34 @@ function sync({ focus, restore } = {}) {
     });
   }
   for (const n of visible) nodes.get(n.id).g.style.pointerEvents = '';
+
+  // Frames around big families fade with them.
+  for (const [parent, kids] of grids) {
+    let fr = frames.get(parent);
+    if (!fr) {
+      fr = { rect: s('rect', { class: 'g-frame', rx: 14 }), o: first ? 1 : 0 };
+      frames.set(parent, fr);
+      frameLayer.append(fr.rect);
+    }
+    fr.kids = kids;
+    fr.leaving = false;
+    const from = fr.o;
+    const line = fr;
+    moves.push({ delay: first ? 0 : 60, step(t) { line.o = lerp(from, 1, t); }, done() { line.o = 1; } });
+  }
+  for (const [parent, fr] of frames) {
+    if (grids.has(parent)) continue;
+    fr.leaving = true;
+    const from = fr.o;
+    moves.push({
+      step(t) { fr.o = lerp(from, 0, Math.min(1, t * 1.8)); },
+      done() {
+        if (!fr.leaving) return;
+        fr.rect.remove();
+        frames.delete(parent);
+      },
+    });
+  }
 
   // Lines fade in once their ends are on their way, and out as they go.
   for (const [key, link] of links) {
@@ -575,29 +624,22 @@ function sync({ focus, restore } = {}) {
     animate(moves, reveal([...show, ...alongside]));
   }
 
-  countEl.textContent = `${visible.length} of ${state.data.nodes.length} shown`;
+  countEl.textContent = `${visible.filter((n) => !n.virtual).length} of ${state.data.nodes.length} shown`;
   drawChrome();
 }
 
 function remember() {
   saved.write('collapsed', [...collapsed]);
   saved.write('hiddenKinds', [...hiddenKinds]);
+  saved.write('showLinks', showLinks);
 }
 
-// Unfolding pushes neighbours aside, so folding again puts them back exactly where they were.
-const beforeOpening = new Map();
+// The layout follows from what's folded, so folding again puts everything back where it was.
 function flip(id) {
-  let restore;
-  if (collapsed.has(id)) {
-    beforeOpening.set(id, new Map([...nodes].filter(([, e]) => !e.leaving).map(([k, e]) => [k, { ...e.home }])));
-    collapsed.delete(id);
-  } else {
-    restore = beforeOpening.get(id);
-    beforeOpening.delete(id);
-    collapsed.add(id);
-  }
+  if (collapsed.has(id)) collapsed.delete(id);
+  else collapsed.add(id);
   remember();
-  sync({ restore });
+  sync();
 }
 
 function drawChrome() {
@@ -611,6 +653,8 @@ function drawChrome() {
       sync();
     } }), h('span', { class: 'legend-dot', style: { background: kindColor(k.id) } }), k.title, h('span', { class: 'faint' }, all.filter((n) => n.kind === k.id).length))));
   searchList.replaceChildren(...all.map((n) => h('option', { value: n.title })));
+  linksButton.classList.toggle('active', showLinks);
+  linksButton.setAttribute('aria-pressed', String(showLinks));
 }
 
 export const graph = {
@@ -618,9 +662,10 @@ export const graph = {
 
   mount(el, { onHide }) {
     pane = el;
+    frameLayer = s('g');
     edgeLayer = s('g');
     nodeLayer = s('g');
-    camera = s('g', {}, edgeLayer, nodeLayer);
+    camera = s('g', {}, frameLayer, edgeLayer, nodeLayer);
     svg = s('svg', { class: 'graph', role: 'group', 'aria-label': 'Concept graph' }, camera);
     legendEl = h('div', { class: 'legend' });
     countEl = h('span', { class: 'faint small' });
@@ -633,9 +678,15 @@ export const graph = {
       }
     } });
     const tool = (name, label, fn) => h('button', { class: 'icon-button', title: label, 'aria-label': label, onclick: fn }, icon(name));
+    linksButton = tool('link', 'Show every link, not only those of the node you point at', () => {
+      showLinks = !showLinks;
+      remember();
+      drawChrome();
+      highlight();
+    });
     pane.append(svg, h('div', { class: 'graph-top' },
       h('div', { class: 'graph-float' }, legendEl),
-      h('div', { class: 'graph-float row' }, search, searchList,
+      h('div', { class: 'graph-float row' }, search, searchList, linksButton,
         tool('unfold-vertical', 'Unfold everything', () => { collapsed = new Set(); remember(); sync(); }),
         tool('fold-vertical', 'Fold everything', () => { collapsed = new Set(family().children.keys()); remember(); sync(); }),
         h('button', { class: 'icon-button graph-hide', title: 'Hide the graph', 'aria-label': 'Hide the graph', onclick: onHide }, icon('panel-left')))),
@@ -645,8 +696,7 @@ export const graph = {
 
     let pan = null;
     svg.addEventListener('pointerdown', (e) => {
-      if (cameraAnim) cancelAnimationFrame(cameraAnim);
-      cameraAnim = null;
+      stopCamera();
       pan = { x: e.clientX - view.x, y: e.clientY - view.y };
       svg.classList.add('panning');
       svg.setPointerCapture(e.pointerId);
@@ -664,7 +714,15 @@ export const graph = {
     svg.addEventListener('wheel', (e) => {
       e.preventDefault();
       const box = svg.getBoundingClientRect();
-      zoomAt(e.clientX - box.left, e.clientY - box.top, Math.exp(-e.deltaY * 0.0012));
+      // A trackpad's two-finger swipe pans; a wheel, or a pinch (which arrives with ctrl), zooms.
+      if (!e.ctrlKey && e.deltaMode === 0 && Math.abs(e.deltaX) > 0.5) {
+        stopCamera();
+        view.x -= e.deltaX;
+        view.y -= e.deltaY;
+        applyCamera();
+        return;
+      }
+      zoomAt(e.clientX - box.left, e.clientY - box.top, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)));
     }, { passive: false });
 
     // Opening a node beside the graph shrinks it. Keep what was in the middle in the middle.
@@ -681,22 +739,15 @@ export const graph = {
 
   sync() {
     if (!pane || !pane.offsetWidth) return;
-    if (!placed) {
-      fetch('/api/layout').then((r) => r.json()).then((held) => {
-        pins = held;
-        if (placed) return;
-        sync();
-        // A node was asked for before the graph could show it.
-        const wanted_ = selected;
-        selected = null;
-        if (wanted_) {
-          this.select(wanted_);
-          this.frameSelection();
-        }
-      });
-      return;
-    }
+    const first = !placed;
     sync();
+    // A node was asked for before the graph could show it.
+    if (first && selected) {
+      const wantedId = selected;
+      selected = null;
+      this.select(wantedId);
+      this.frameSelection();
+    }
   },
 
   select(id) {
@@ -704,9 +755,9 @@ export const graph = {
     selected = id;
     if (!pane || !placed) return;
     if (!id) return highlight();
-    const { byId } = family();
+    const f = family();
     // Opening something inside a folded group unfolds its way there.
-    const shut = ancestors(id, byId).filter((a) => collapsed.has(a));
+    const shut = ancestors(id, f).filter((a) => collapsed.has(a));
     if (shut.length) {
       shut.forEach((a) => collapsed.delete(a));
       remember();
@@ -739,9 +790,8 @@ export const graph = {
 };
 
 function zoomAt(mx, my, by) {
-  if (cameraAnim) cancelAnimationFrame(cameraAnim);
-  cameraAnim = null;
-  const k = Math.min(2.5, Math.max(0.15, view.k * by));
+  stopCamera();
+  const k = Math.min(2.5, Math.max(0.1, view.k * by));
   view.x = mx - ((mx - view.x) * k) / view.k;
   view.y = my - ((my - view.y) * k) / view.k;
   view.k = k;
@@ -750,7 +800,7 @@ function zoomAt(mx, my, by) {
 
 function zoomBy(by) {
   const box = svg.getBoundingClientRect();
-  const k = Math.min(2.5, Math.max(0.15, view.k * by));
+  const k = Math.min(2.5, Math.max(0.1, view.k * by));
   const mx = box.width / 2;
   const my = box.height / 2;
   animate([], { k, x: mx - ((mx - view.x) * k) / view.k, y: my - ((my - view.y) * k) / view.k });

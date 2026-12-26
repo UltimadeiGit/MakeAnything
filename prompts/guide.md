@@ -11,6 +11,7 @@ visual editor over these same files, so what you change shows up for them live.
 | `design/schema/sections/*.yaml` | sections: format, who writes them, which kinds they apply to |
 | `design/nodes/KIND/ID.md` | one node: frontmatter, then `## Title {#section-id}` sections |
 | `design/tasks/*.md` | work for people and for agents |
+| `design/timeline.yaml` | the plan: phases in order, each with goals in order of priority (`todo`, `doing`, `done`) |
 | `design/flags/*.md` | code changes that may have broken a design promise |
 | `design/proposals/ID/` | pending agent proposals |
 | `design/humans`, `design/seals` | who may sign, and what they signed |

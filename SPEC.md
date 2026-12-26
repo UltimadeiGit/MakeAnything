@@ -45,7 +45,7 @@ my-game/
     assets/library/deprecated/…
     handlers/…                  # project-specific asset handlers
     adapters/…                  # project-specific readers of bound fields
-    layout.json                 # graph positions, apart so that moving nodes doesn't clutter diffs
+    timeline.yaml               # the plan: phases and their goals, in order
 ```
 
 One file per node, task, flag and proposal keeps merge conflicts rare in an agent swarm. IDs are stable:
@@ -348,10 +348,22 @@ A local web app, started with `mk serve`, that updates live as files change.
 - **Mailbox (home):** art needed, decisions, feel checks, desync flags, proposals and placeholder
   questions.
 - **Review feed:** what agents changed since you last looked, from git.
-- **Graph:** concepts and links, with collapsible groups. It can sit beside an open node, with a draggable
-  divider, and be hidden. It keeps its view while you move between nodes, frames the open node and what it's joined
-  to, and unfolds its way to a node inside a folded group. Unfolding and folding animate: children fan out of their parent
-  and neighbours move aside, and folding puts them back exactly.
+- **Graph:** a tree, left to right, along each node's first `part-of` link. A parent sits in the middle of its
+  children, and more than 12 children with none of their own wrap into columns inside a frame, with one line to it.
+  Nodes with no parent and no children are gathered into a group for their kind. Only the tops of trees start
+  unfolded. Other links show for the node you point at or have open, with the way up to its root, and a switch shows
+  them all. The layout follows from what's folded, so nothing is stored and folding back returns everything exactly.
+  It can sit beside an open node, with a draggable divider, and be hidden. It keeps its view while you move between
+  nodes, frames the open node and what it's joined to, and unfolds its way to a node inside a folded group. Unfolding
+  and folding animate: children come out of their parent and the rest move to make room.
+- **Timeline:** the plan in `design/timeline.yaml`. Phases are in order, and each can end on a date or be a
+  milestone, which is one date such as a launch. Their goals are in order of priority, and each is `todo`, `doing` or
+  `done`, with the day it was done, and can name the nodes it's about. A track shows the phases against the calendar
+  when all have dates, with today and each milestone, and a board has a column for each. Goals are dragged to change
+  priority or phase, or moved with Alt and the arrow keys, and a click moves one along. Each change reads the file again
+  first, so a hand edit in between is kept, and an edit from outside moves into place on screen. A phase with goals in
+  it can't be removed. Nothing in it is signed. `mk check` reports ids used twice, unknown statuses, dates that aren't
+  dates or go backwards, and goals about nodes that don't exist.
 - **Gallery:** every node of a kind side by side, for spotting inconsistent art and missing slots.
 - **Node:** sections, slots, links, flags and pending overlays.
 - **Schema:** section 3.

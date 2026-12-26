@@ -9,18 +9,20 @@ import node from './views/node.js';
 import schema from './views/schema.js';
 import importer from './views/import.js';
 import issues from './views/issues.js';
+import timeline from './views/timeline.js';
 
-const VIEWS = { mailbox, feed, gallery, node, schema, import: importer, check: issues, graph: { render: () => h('div') } };
+const VIEWS = { mailbox, feed, gallery, node, schema, import: importer, check: issues, timeline, graph: { render: () => h('div') } };
 const NAV = [
   ['mailbox', 'Mailbox', 'inbox', (d) => d.mailbox.length],
   ['feed', 'Review feed', 'git-commit-horizontal'],
   ['graph', 'Graph', 'share-2'],
+  ['timeline', 'Timeline', 'calendar-range', (d) => d.timeline?.progress?.all.doing, 'quiet'],
   ['gallery', 'Gallery', 'layout-grid'],
   ['schema', 'Schema', 'table-2'],
   ['import', 'Import', 'upload'],
   ['check', 'Check', 'circle-check', (d) => d.issues.filter((i) => i.severity === 'error').length, 'danger'],
 ];
-const SCREENS = { mailbox: 'the Mailbox', feed: 'the review feed', graph: 'the concept graph', gallery: 'the gallery', node: 'a node', schema: 'the schema window', import: 'the import screen', check: 'the check results' };
+const SCREENS = { mailbox: 'the Mailbox', feed: 'the review feed', graph: 'the concept graph', timeline: 'the timeline', gallery: 'the gallery', node: 'a node', schema: 'the schema window', import: 'the import screen', check: 'the check results' };
 const NARROW = 1000;
 
 function route() {

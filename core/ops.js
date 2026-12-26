@@ -5,6 +5,7 @@ import { contractHash, proposalHash } from './project.js';
 import { ensureIdentity, makeSeal, signRosterEntry, signerValidAt } from './sign.js';
 import { modeOf, flagHash } from './check.js';
 import { codeItem } from './trust.js';
+import { changeTimeline, TimelineError } from './timeline.js';
 
 export class OpError extends Error {
   constructor(message, code = 'bad-request') {
@@ -482,15 +483,16 @@ export const ops = {
     return { object };
   },
 
-  // --- layout ---------------------------------------------------------------------------------
+  // --- timeline -------------------------------------------------------------------------------
 
-  saveLayout(p, session, { positions }) {
-    const file = p.p('layout.json');
-    const old = p.store.exists(file) ? JSON.parse(p.store.read(file)) : {};
-    const merged = { ...old, ...positions };
-    const sorted = Object.fromEntries(Object.keys(merged).sort().map((k) => [k, merged[k]]));
-    p.store.write(file, `${JSON.stringify(sorted, null, 1)}\n`);
-    return {};
+  // The plan isn't signed, so anyone may change it, as with a task.
+  timeline(p, session, { action, ...args }) {
+    try {
+      return changeTimeline(p.store, action, args);
+    } catch (e) {
+      if (e instanceof TimelineError) throw new OpError(e.message);
+      throw e;
+    }
   },
 };
 

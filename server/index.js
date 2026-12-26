@@ -21,6 +21,7 @@ import { isRepo, tryGit } from '../core/git.js';
 import { hasRed } from '../core/red.js';
 import { AgentChat } from '../core/agent.js';
 import { codeItem, execTrusted } from '../core/trust.js';
+import { readTimeline, progress } from '../core/timeline.js';
 
 const UI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.json': 'text/plain; charset=utf-8', '.toml': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
@@ -49,7 +50,7 @@ const assetRoots = (store) => fromYaml(store.read('design/project.yaml'))?.asset
 
 // What the agent is told a person just did: names, never the full text, which the diff shows anyway.
 function describeOp(name, args) {
-  const parts = [args.id, args.section?.id ?? args.section, args.kind?.id ?? args.kind, args.title, args.mode, args.status].filter((x) => typeof x === 'string');
+  const parts = [args.action, args.id, args.section?.id ?? args.section, args.kind?.id ?? args.kind, args.title, args.mode, args.status].filter((x) => typeof x === 'string');
   const said = args.text ? ` "${String(args.text).slice(0, 80)}"` : '';
   return `did ${name}${parts.length ? ` on ${parts.join(' / ')}` : ''}${said}`;
 }
@@ -83,6 +84,16 @@ export function createServer(root, { log = () => {} } = {}) {
     };
   }
 
+  // A plan that can't be read shows as none here. `mk check` says what's wrong with it.
+  function timelineOf(p) {
+    try {
+      const t = readTimeline(p.store);
+      return { ...t, progress: progress(t) };
+    } catch {
+      return { phases: [], progress: progress({ phases: [] }), broken: true };
+    }
+  }
+
   async function state(req) {
     const p = load();
     const handlers = await loadHandlers(p);
@@ -101,6 +112,7 @@ export function createServer(root, { log = () => {} } = {}) {
       session: session ? { human: session.human } : null,
       localIdentities: localIdentities(),
       proposals: [...p.proposals.values()].filter((x) => x.meta.status === 'pending').map((x) => ({ id: x.id, section: x.section, nodes: Object.keys(x.nodes), title: x.meta.title })),
+      timeline: timelineOf(p),
       handlers: [...new Set(handlers.map((h) => h.id))].map((id) => ({ id, source: handlers.find((h) => h.id === id)._source || null })),
     };
   }
@@ -261,10 +273,6 @@ export function createServer(root, { log = () => {} } = {}) {
       }
       if (route === 'agent') return json(res, 200, chat.state());
       if (route === 'agent/edits') return json(res, 200, { files: chat.changedFiles().length });
-      if (route === 'layout') {
-        const store = new Store(root);
-        return json(res, 200, store.exists('design/layout.json') ? JSON.parse(store.read('design/layout.json')) : {});
-      }
       throw new OpError('no such route');
     }
 
@@ -391,7 +399,7 @@ export function createServer(root, { log = () => {} } = {}) {
       const name = route.slice(3);
       if (!Object.hasOwn(ops, name)) throw new OpError(`no operation called ${name}`);
       const out = ops[name](load(), sessionOf(req), body) ?? {};
-      if (name !== 'saveLayout') chat.did(describeOp(name, body));
+      chat.did(describeOp(name, body));
       return json(res, 200, out);
     }
     throw new OpError('no such route');

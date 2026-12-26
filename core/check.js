@@ -9,6 +9,7 @@ import { handlerContext, handlerFor, loadHandlers } from './handlers.js';
 import { targetProblem } from './red.js';
 import { isRepo, listAt, refExists, showFile } from './git.js';
 import { codeTrusted, untrustedCode } from './trust.js';
+import { TIMELINE, timelineProblems } from './timeline.js';
 
 export async function loadAdapters(p) {
   const out = {};
@@ -266,6 +267,9 @@ export async function check(p, { release = false, base = null } = {}) {
       vouched(`task:${task.id}`, hashText(`${task.body}\n${task.meta.verdict || ''}`), task.file, `closing the feel check ${task.id}`);
     }
   }
+
+  // The plan.
+  for (const problem of timelineProblems(p.store, (id) => !!p.node(id))) add(problem.severity, 'timeline', TIMELINE, problem.message);
 
   // Signatures only ever get added, so removing one has to show against what was committed.
   appendOnly(p, base, error);
